@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+s3-event-relay/config.ini
+s3-event-relay/logs/
+s3-event-relay/state/
