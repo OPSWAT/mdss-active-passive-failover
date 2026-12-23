@@ -262,3 +262,7 @@ The script provides detailed logging including:
 ## Related: event-based RTP with failover (AWS Lambda)
 
 For real-time (event-based) processing of S3 events with failover between MDSS instances, see [`lambda-failover/`](lambda-failover/README.md).
+
+## Related: event-based RTP for on-premises S3 storage (Dell ObjectScale, NetApp StorageGRID)
+
+For real-time (event-based) processing of new objects on on-premises S3-compatible storage that sends S3 event notifications to a webhook (Dell ObjectScale, NetApp StorageGRID, MinIO), see [`s3-event-relay/`](s3-event-relay/README.md).
