@@ -41,6 +41,7 @@ On **every** MDSS instance (primary and failover):
 | `HEALTH_TIMEOUT` | `3` | Health check timeout, seconds |
 | `HEALTH_CACHE_TTL` | `15` | Seconds a health result is reused by a warm container |
 | `SEND_TIMEOUT` | `10` | Webhook request timeout, seconds |
+| `FAILOVER_ON_4XX` | `true` | Try the next target when one rejects the event with HTTP 4xx. `false` stops at the 4xx |
 | `LOG_LEVEL` | `INFO` | Python log level |
 
 Target fields:
@@ -71,23 +72,53 @@ Secrets are read from the region in the secret ARN. To keep the Lambda independe
 
 The Lambda must reach all targets over the network (VPC, routing, security groups), and
 its timeout must exceed `HEALTH_TIMEOUT` + `SEND_TIMEOUT` per target (60 s is a safe value).
+**The AWS default of 3 s is too short.** The function shortens its request timeouts to fit
+the time it has and logs a warning, so it still fails over, but a slow healthy target can
+then be skipped. With HTTPS, each target's certificate must be trusted by the Lambda
+runtime (a public CA); otherwise the target is reported as unhealthy.
 
 ## Behaviour
 
 * **Availability check**: `GET <base_url>/api/health` must return 200. Results are cached per
   warm container for `HEALTH_CACHE_TTL`, and a failed send marks the target down immediately.
-* **Order**: targets are tried in order, unhealthy ones are skipped. The primary is used again
-  as soon as it passes the check (automatic failback).
+  The check only proves that the MDSS API gateway answers: it stays 200 while a backend
+  service, the database, the cache or the queue is down. Those cases are caught by the send.
+* **Order**: targets are tried in order, unhealthy ones are skipped. A target is checked only
+  when it is about to be used. The primary is used again as soon as it works (automatic failback).
 * **Failover triggers**: connection error, timeout, or HTTP 5xx on the webhook.
-* **No failover on 4xx** (unknown storage, RTP not enabled, not Event-Based, invalid key): this
-  is a configuration error and failing over would hide it. The record is reported as failed.
+* **Failover on 4xx** (Real-Time Processing not enabled or scan stopped, licence not valid,
+  unknown storage, invalid key): the target is up but cannot take the event, so the next
+  target is tried. Every rejection is logged as an error naming the target, so a
+  configuration problem stays visible. If every target rejects, the record fails. Set
+  `FAILOVER_ON_4XX=false` to stop at the first 4xx instead.
+* **Time budget**: health checks, the API key lookup in Secrets Manager and sends are capped
+  in total time so that every target can be tried before the Lambda timeout, instead of the
+  function being stopped with `Task timed out`. No request starts once the time is used up.
+  A request that runs out of time is closed, and HTTP redirects are not followed: use the
+  final URL (scheme and host) in `base_url`.
+  A request still resolving the host name when its time is up cannot be interrupted; until
+  it ends, that host counts as not answering.
+* **API key secret**: if a target's secret cannot be read (no access, Secrets Manager
+  unreachable), that target is skipped and the next one is tried.
 * **Failed records**: the function processes all records, then raises if any failed, so Lambda's
   asynchronous retry (and a dead-letter queue or on-failure destination, if configured) re-delivers
   the event. Configure one for events that must not be lost.
 
+## Troubleshooting
+
+| Log line | Meaning |
+|---|---|
+| `sent to <name>` | Accepted by the primary |
+| `sent to <name> (FAILOVER)` | Accepted by a later target |
+| `target <name> unhealthy (...)` | The availability check failed: unreachable, refused, timeout, TLS, or not 200 |
+| `send to <name> failed: ...` | Timeout, connection error or 5xx on the webhook; the next target is tried |
+| `target <name> rejected key=...: HTTP 4xx` | The instance answered but refused: check its Real-Time scan, licence, storage client ID and API key |
+| `Lambda has N s left but trying ...` | The function timeout is too short: raise it |
+| `Task timed out after N seconds` and no line above | Old template with a short function timeout: update the code and raise the timeout |
+
 ## Extending
 
-* **More availability checks**: add `def check_xxx(target) -> (ok, detail)` to `CHECKS`.
+* **More availability checks**: add `def check_xxx(target, timeout) -> (ok, detail)` to `CHECKS`.
   A target is healthy only if all checks pass (for example latency, version, a deeper probe).
 * **Routing policy**: change `order_targets()` for weighted, per-bucket or latency-based order.
 * **More targets**: append to `MDSS_TARGETS`, no code change.
@@ -95,7 +126,7 @@ its timeout must exceed `HEALTH_TIMEOUT` + `SEND_TIMEOUT` per target (60 s is a 
 ## Limitations
 
 * Scan results and history stay on the instance that scanned the file.
-* If MDSS accepted a file but answered with a 5xx, the failover instance scans it again
-  (a duplicate scan, never a lost event).
+* If MDSS accepted a file but answered with a 5xx or too late, the failover instance scans
+  it again (a duplicate scan, never a lost event).
 * S3 events are regional: a full outage of the bucket's region also stops its Lambda.
 * This covers event-based RTP only. For scheduled scans see `active-passive.py`.
