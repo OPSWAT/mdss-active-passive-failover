@@ -5,7 +5,7 @@ This script monitors an active MDSS instance and starts Real-Time Processing on 
 ## Overview
 
 The script performs the following functions:
-- Checks the active instance's health route (`GET /api/health`) once per interval
+- Checks the active instance's health route (`GET /api/health`) once per interval. MDSS before 4.6.0 asks for an API key there and answers 401: the script then checks `GET /api/version`, which needs no key
 - Tracks consecutive failures with a configurable threshold
 - When the threshold is reached, starts Real-Time Processing (Polling) on the passive instance, one request per storage unit, each with its own workflow, scan name and priority
 - Tries a unit whose start failed again at every check, without starting the others again
@@ -65,7 +65,7 @@ Each storage unit has a number. Add the number to the setting name: `_1`, `_2`, 
 | `PASSIVE_MODE_PRIORITY` | Priority for every unit that has none of its own | 2 | No | As above |
 | `PASSIVE_MODE_STORAGE_ID` | A single storage unit without a number, as in earlier versions of this script | None | No | As above |
 
-A settings file written for an earlier version of the script (`PASSIVE_MODE_STORAGE_ID`, `PASSIVE_MODE_WORKFLOW_ID`, `PASSIVE_MODE_SCAN_NAME`, no numbers) keeps working unchanged.
+A settings file written for an earlier version of the script (`PASSIVE_MODE_STORAGE_ID`, `PASSIVE_MODE_WORKFLOW_ID`, `PASSIVE_MODE_SCAN_NAME`, no numbers) keeps working unchanged, with one exception: with `https://` URLs and a self-signed certificate or an internal CA, add `PASSIVE_MODE_CA_FILE`. Earlier versions did not check the certificate; this one stops at start when the check fails. See [HTTPS certificates](#https-certificates).
 
 MDSS does not accept these characters in a scan name:
 

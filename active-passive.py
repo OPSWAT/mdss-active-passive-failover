@@ -168,6 +168,7 @@ class ActivePassiveMonitor:
         # the configured address itself.
         self.follow_health_redirects = not self.active_url.lower().startswith('https://')
         self.passive_instance_url = f"{self.passive_url}:{self.passive_port}"
+        self.version_fallback_logged = False
 
         logger.info(f"Monitoring active instance: {self.active_instance_url}")
         logger.info(f"Passive instance: {self.passive_instance_url}")
@@ -284,6 +285,10 @@ class ActivePassiveMonitor:
             if response.status_code == 200:
                 logger.debug(f"Active instance health check passed: {response.status_code}")
                 return True
+            elif response.status_code == 401:
+                # MDSS before 4.6.0 asks for an API key on /api/health, so a healthy instance
+                # answers 401 there. Its /api/version needs no key: ask that instead.
+                return self.check_active_instance_version()
             else:
                 logger.warning(f"Active instance health check failed: {response.status_code}")
                 return False
@@ -296,6 +301,27 @@ class ActivePassiveMonitor:
             else:
                 logger.warning(f"Active instance health check failed: {e}")
             return False
+
+    def check_active_instance_version(self) -> bool:
+        """Check an active instance whose health route asks for an API key (401).
+
+        Raises what `requests` raises: the caller handles it as for the health route.
+        """
+        response = requests.get(
+            f"{self.active_instance_url}/api/version",
+            timeout=self.timeout,
+            verify=self.verify,
+            allow_redirects=self.follow_health_redirects
+        )
+        if response.status_code == 200:
+            if not self.version_fallback_logged:
+                logger.info("The active instance asks for an API key on /api/health (401), as "
+                            "MDSS before 4.6.0 does: /api/version is used for its checks")
+                self.version_fallback_logged = True
+            return True
+        logger.warning(f"Active instance health check failed: /api/health answered 401 and "
+                       f"/api/version answered {response.status_code}")
+        return False
 
     def trigger_passive_scan(self, unit) -> bool:
         """Start Real-Time Processing for one storage unit on the passive instance."""
