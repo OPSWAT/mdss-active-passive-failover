@@ -37,7 +37,7 @@ On **every** MDSS instance (primary and failover):
 | Variable | Default | Description |
 |---|---|---|
 | `MDSS_TARGETS` | required | JSON list of targets, in order of preference (first = primary) |
-| `HEALTH_PATH` | `/api/health` | Path of the availability check (unauthenticated apigateway endpoint) |
+| `HEALTH_PATH` | `/api/health` | Path of the availability check (unauthenticated apigateway endpoint). For MDSS before 4.6.0 set it to `/api/version`, see [MDSS before 4.6.0](#mdss-before-460) |
 | `HEALTH_TIMEOUT` | `3` | Health check timeout, seconds |
 | `HEALTH_CACHE_TTL` | `15` | Seconds a health result is reused by a warm container |
 | `SEND_TIMEOUT` | `10` | Webhook request timeout, seconds |
@@ -77,6 +77,17 @@ the time it has and logs a warning, so it still fails over, but a slow healthy t
 then be skipped. With HTTPS, each target's certificate must be trusted by the Lambda
 runtime (a public CA); otherwise the target is reported as unhealthy.
 
+### MDSS before 4.6.0
+
+MDSS before 4.6.0 asks for an API key on `/api/health` and answers 401 without one. The
+availability check sends no key, so with the default path the Lambda takes a healthy instance
+for a failed one, skips it and logs `target <name> unhealthy (HTTP 401)`. For these versions
+set `HEALTH_PATH` to `/api/version`, which answers without a key.
+
+`HEALTH_PATH` applies to every target. Use `/api/version` only while a target runs MDSS before
+4.6.0, and go back to the default once all targets are on 4.6.0 or later: a later MDSS release
+may ask for sign-in on `/api/version`.
+
 ## Behaviour
 
 * **Availability check**: `GET <base_url>/api/health` must return 200. Results are cached per
@@ -110,7 +121,7 @@ runtime (a public CA); otherwise the target is reported as unhealthy.
 |---|---|
 | `sent to <name>` | Accepted by the primary |
 | `sent to <name> (FAILOVER)` | Accepted by a later target |
-| `target <name> unhealthy (...)` | The availability check failed: unreachable, refused, timeout, TLS, or not 200 |
+| `target <name> unhealthy (...)` | The availability check failed: unreachable, refused, timeout, TLS, or not 200. `HTTP 401` from a running instance: MDSS before 4.6.0, set `HEALTH_PATH=/api/version` |
 | `send to <name> failed: ...` | Timeout, connection error or 5xx on the webhook; the next target is tried |
 | `target <name> rejected key=...: HTTP 4xx` | The instance answered but refused: check its Real-Time scan, licence, storage client ID and API key |
 | `Lambda has N s left but trying ...` | The function timeout is too short: raise it |
